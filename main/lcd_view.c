@@ -303,13 +303,13 @@ void update_setting_value(lv_obj_t *obj, int value, int index, char *unit)
             if(mvar.seting){
                 static int blink=0;
                 if(blink){
-                    snprintf(tmp, sizeof(tmp), "#ff0000 %d#", digits[i]);
+                    snprintf(tmp, sizeof(tmp), "#ff0000%d#", digits[i]);
                 }else{
                     snprintf(tmp, sizeof(tmp), "%d", digits[i]);
                 }
                 blink=!blink;
             }else{
-                snprintf(tmp, sizeof(tmp), "#ff0000 %d#", digits[i]);
+                snprintf(tmp, sizeof(tmp), "#ff0000%d#", digits[i]);
             }
             strcat(fmt, tmp);
         } else {
@@ -467,19 +467,15 @@ void menu_volt_cal(void)
 
     lv_screen_load(scr);
     if(mvar.store.lang==languageCN){
-        lv_label_set_text_fmt(value, "校准点:<%dV>", volt_cal_point[mvar.cal_point]/1000);
-        lv_label_set_text_fmt(value2, "当前电压:%s", voltage_str());
+        lv_label_set_text_fmt(value, "校准点:<%2dV>", volt_cal_point[mvar.cal_point]/1000);
+        lv_label_set_text_fmt(value2, "当前电压:%6s", voltage_str());
     }else{
-        lv_label_set_text_fmt(value, "Point:<%dV>", volt_cal_point[mvar.cal_point]/1000);
-        lv_label_set_text_fmt(value2, "Current:%s", voltage_str());
+        lv_label_set_text_fmt(value, "Point:<%2dV>", volt_cal_point[mvar.cal_point]/1000);
+        lv_label_set_text_fmt(value2, "Current:%6s", voltage_str());
     }
     float cal=mvar.cal.volt[mvar.cal_point].val;
     char S[32]={0};
-    if(cal>1.0){
-        snprintf(S,sizeof(S),"+%f",cal-1.0);
-    }else{
-        snprintf(S,sizeof(S),"-%f",1.0-cal);
-    }
+    snprintf(S,sizeof(S),"%+.4f",cal-1.0);
     if(mvar.store.lang==languageCN){
         lv_label_set_text_fmt(value3, "校准偏移值:%s", S);
     }else{
@@ -540,20 +536,24 @@ void menu_curt_cal(void)
     }
 
     lv_screen_load(scr);
+    int cal_len=0;
+    const int *cal_points=curt_cal_points(&cal_len);
+    if(mvar.cal_point>=cal_len){
+        mvar.cal_point=cal_len-1;
+    }
+    if(mvar.cal_point<0){
+        mvar.cal_point=0;
+    }
     if(mvar.store.lang==languageCN){
-        lv_label_set_text_fmt(value, "校准点:<%dA>", curt_cal_point[mvar.cal_point]/1000);
-        lv_label_set_text_fmt(value2, "当前电流:%s", current_str(mvar.msr.mA));
+        lv_label_set_text_fmt(value, "校准点:<%3dA>", cal_points[mvar.cal_point]/1000);
+        lv_label_set_text_fmt(value2, "当前电流:%9s", current_cal_str());
     }else{
-        lv_label_set_text_fmt(value, "Point:<%dA>", curt_cal_point[mvar.cal_point]/1000);
-        lv_label_set_text_fmt(value2, "Current:%s", current_str(mvar.msr.mA));
+        lv_label_set_text_fmt(value, "Point:<%3dA>", cal_points[mvar.cal_point]/1000);
+        lv_label_set_text_fmt(value2, "Current:%9s", current_cal_str());
     }
     float cal=mvar.cal.curt[mvar.cal_point].val;
     char S[32]={0};
-    if(cal>1.0){
-        snprintf(S,sizeof(S),"+%f",cal-1.0);
-    }else{
-        snprintf(S,sizeof(S),"-%f",1.0-cal);
-    }
+    snprintf(S,sizeof(S),"%+.4f",cal-1.0);
     if(mvar.store.lang==languageCN){
         lv_label_set_text_fmt(value3, "校准偏移值:%s", S);
     }else{
@@ -609,12 +609,16 @@ void menu_zero_cal(void)
     }
 
     lv_screen_load(scr);
+    int row=mvar.cal_idx;
+    if(row<0 || row>=CAL_ROW_NUM){
+        row=0;
+    }
     if(mvar.store.lang==languageCN){
-        lv_label_set_text_fmt(value, "偏移量:<%d>", mvar.cal.zero);
-        lv_label_set_text_fmt(value2, "校准后电流:%s", current_str(mvar.msr.raw_mA));
+        lv_label_set_text_fmt(value, "偏移量:<%4d>", mvar.cal.zero[row]);
+        lv_label_set_text_fmt(value2, "校准后电流:%8s", current_raw_str_dec());
     }else{
-        lv_label_set_text_fmt(value, "Offset:<%d>", mvar.cal.zero);
-        lv_label_set_text_fmt(value2, "Calibrated:%s", current_str(mvar.msr.raw_mA));
+        lv_label_set_text_fmt(value, "Offset:<%4d>", mvar.cal.zero[row]);
+        lv_label_set_text_fmt(value2, "Calibrated:%8s", current_raw_str_dec());
     }
 }
 
@@ -918,16 +922,65 @@ void menu_voice_set(void)
 }
 
 
+void menu_avg_set(void)
+{
+    static lv_obj_t *scr, *value;
+    if(!scr){
+        scr = lv_obj_create(NULL);
+        lv_obj_set_size(scr, lv_pct(100), lv_pct(100));
+        lv_obj_center(scr);
+
+        lv_obj_t *title = lv_label_create(scr);
+        if(mvar.store.lang==languageCN){
+            lv_label_set_text(title, "设置电流统计");
+            lv_obj_set_style_text_font(title, &lv_font_cn_32, LV_PART_MAIN);
+        }else{
+            lv_label_set_text(title, "Set moving average");
+            lv_obj_set_style_text_font(title, &lv_font_montserrat_20, LV_PART_MAIN);
+        }
+        lv_obj_set_size(title, lv_pct(100), lv_pct(22));
+        lv_obj_set_style_text_color(title, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(title, lv_color_hex(0x61c0bf), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(title, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, lv_pct(5));
+
+        value = lv_label_create(scr);
+        lv_obj_set_style_text_font(value, &lv_font_montserrat_32, LV_PART_MAIN);
+        lv_obj_align(value, LV_ALIGN_CENTER, 0, 0);
+
+        lv_obj_t *label = lv_label_create(scr);
+        if(mvar.store.lang==languageCN){
+            lv_label_set_text(label, "左右调节统计值, 按键保存");
+            lv_obj_set_style_text_font(label, &lv_font_cn_16, LV_PART_MAIN);
+        }else{
+            lv_label_set_text(label, "Adjust the average count, press the Set key to save");
+            lv_obj_set_style_text_font(label, &lv_font_montserrat_12, LV_PART_MAIN);
+        }
+        lv_obj_set_style_text_color(label, lv_color_hex(0x00b8a9), LV_PART_MAIN);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_align(label, LV_ALIGN_CENTER, 0, lv_pct(30));
+    }
+
+    lv_screen_load(scr);
+    lv_label_set_text_fmt(value, "%d", mvar.store.avg_num);
+}
+
+
 void menu_def_set(void)
 {
     mvar.over_curt_off=0;
     mvar.store=defaults;
+    mvar.cal=(calibration_t){0};
     for(int i=0;i<ASIZE(mvar.cal.volt);i++){
         mvar.cal.volt[i].val=1.0;
     }
-    for(int i=0;i<ASIZE(mvar.cal.curt);i++){
+    for(int i=0;i<CAL_POINT_NUM;i++){
         mvar.cal.curt[i].val=1.0;
     }
+#ifndef CONFIG_80V
+    ina226_set_cal();
+#endif
     save();
     save_cal();
     
@@ -1002,6 +1055,7 @@ menu_item_t menus[] = {
     {&img_over_temp, NULL, "过热报警", "Over-temperature alarm", menu_over_temp},
     #endif
     {&img_voice_set, NULL, "音量设置", "Volume setting", menu_voice_set},
+    {&img_voice_set, NULL, "电流统计", "Moving average", menu_avg_set},
     {&img_def_set, NULL, "恢复默认", "Restore default", menu_def_set}
     #if 0
     ,{&img_def_set, NULL, "系统信息", "System info", menu_sys_info}
@@ -1070,6 +1124,11 @@ void lcd_view_menu_update(void)
     lv_screen_load(menu_view.scr);
     for(int i=0;i<ASIZE(menus);i++){
         lv_obj_clear_state(menus[i].btn, LV_STATE_CHECKED);
+        lv_obj_t *label=lv_obj_get_child(menus[i].btn, 1);
+        if(label){
+            lv_label_set_text(label, mvar.store.lang==languageCN ? menus[i].text : menus[i].text_EN);
+            lv_obj_set_style_text_font(label, &lv_font_cn_32, LV_PART_MAIN);
+        }
     }
     lv_obj_add_state(menus[mvar.menuIdx].btn, LV_STATE_CHECKED);
     lv_obj_scroll_to_view(menus[mvar.menuIdx].btn, LV_ANIM_ON); 
@@ -1270,6 +1329,14 @@ void key_fun_volt_cal(int event)
 
 void key_fun_curt_cal(int event)
 {
+    int cal_len=0;
+    const int *cal_points=curt_cal_points(&cal_len);
+    if(mvar.cal_point>=cal_len){
+        mvar.cal_point=cal_len-1;
+    }
+    if(mvar.cal_point<0){
+        mvar.cal_point=0;
+    }
     switch(event){
         case keyLeftShort:
             if(mvar.cal_point>0){
@@ -1277,12 +1344,12 @@ void key_fun_curt_cal(int event)
             }
             break;
         case keyRightShort:
-            if(mvar.cal_point<ASIZE(mvar.cal.curt)-1){
+            if(mvar.cal_point<cal_len-1){
                 mvar.cal_point++;
             }
             break;
         case keySetShort:
-            float cal=(float)curt_cal_point[mvar.cal_point]/(float)mvar.msr.raw_mA;
+            float cal=(float)cal_points[mvar.cal_point]/(float)mvar.msr.raw_mA;
             if(cal>0.6 && cal<1.4){
                 mvar.cal.curt[mvar.cal_point].raw=mvar.msr.raw_mA;
                 mvar.cal.curt[mvar.cal_point].val=cal;
@@ -1299,15 +1366,19 @@ void key_fun_curt_cal(int event)
 
 void key_fun_zero_cal(int event)
 {
+    int row=mvar.cal_idx;
+    if(row<0 || row>=CAL_ROW_NUM){
+        row=0;
+    }
     switch(event){
         case keyLeftShort:
-            if(mvar.cal.zero>-50){
-                mvar.cal.zero--;
+            if(mvar.cal.zero[row]>-50){
+                mvar.cal.zero[row]--;
             }
             break;
         case keyRightShort:
-            if(mvar.cal.zero<50){
-                mvar.cal.zero++;
+            if(mvar.cal.zero[row]<50){
+                mvar.cal.zero[row]++;
             }
             break;
         case keySetShort:
@@ -1494,6 +1565,36 @@ void key_fun_voice_set(int event)
     }
 }
 
+void key_fun_avg_set(int event)
+{
+    switch(event){
+        case keyLeftShort:
+        case keyLeftLong:
+            avg_step(-1);
+            if(event==keyLeftLong){
+                mvar.avg_run_dir=-1;
+                mvar.avg_run_tm=jiffies;
+            }
+            break;
+        case keyRightShort:
+        case keyRightLong:
+            avg_step(1);
+            if(event==keyRightLong){
+                mvar.avg_run_dir=1;
+                mvar.avg_run_tm=jiffies;
+            }
+            break;
+        case keySetShort:
+        case keySetLong:
+            mvar.avg_run_dir=0;
+            save();
+            lcd_view_menu_update();
+            break;
+        default:
+            break;
+    }
+}
+
 // 按键处理函数
 void lcd_view_key_handler(int event)
 {
@@ -1530,6 +1631,8 @@ void lcd_view_key_handler(int event)
     #endif
     else if(menus[mvar.menuIdx].view==menu_voice_set){
         return key_fun_voice_set(event);
+    }else if(menus[mvar.menuIdx].view==menu_avg_set){
+        return key_fun_avg_set(event);
     }
 }
 #endif
@@ -1614,7 +1717,7 @@ void lcd_view_alert_update(void)
 {
     char *type=NULL, *msg="";
 
-    if(mvar.store.low_volt_off && mvar.msr.mV < mvar.store.low_volt_off){
+    if(mvar.store.low_volt_off && mvar.msr.mV_inst < mvar.store.low_volt_off){
         if(mvar.store.lang==languageCN){
             type="低压保护";
             msg="已关闭输出";
@@ -1622,7 +1725,7 @@ void lcd_view_alert_update(void)
             type="Low-voltage";
             msg="Output closed";
         }
-    }else if(mvar.over_curt_off || (mvar.store.over_curt_off && mvar.msr.mA > mvar.store.over_curt_off)){
+    }else if(mvar.over_curt_off || (mvar.store.over_curt_off && mvar.msr.mA_inst > mvar.store.over_curt_off)){
         if(mvar.store.lang==languageCN){
             type="过流保护";
             msg="已关闭输出, 按右键恢复输出";
@@ -1630,13 +1733,13 @@ void lcd_view_alert_update(void)
             type="Over-current";
             msg="Output closed, press the right key to restore output";
         }
-    }else if(mvar.store.low_volt && mvar.msr.mV < mvar.store.low_volt){
+    }else if(mvar.store.low_volt && mvar.msr.mV_inst < mvar.store.low_volt){
         if(mvar.store.lang==languageCN){
             type="电压过低";
         }else{
             type="Low-voltage";
         }
-    }else if(mvar.store.over_curt && mvar.msr.mA > mvar.store.over_curt){
+    }else if(mvar.store.over_curt && mvar.msr.mA_inst > mvar.store.over_curt){
         if(mvar.store.lang==languageCN){
             type="电流过大";
         }else{
@@ -1711,7 +1814,7 @@ void lcd_view_main_update(void)
 
     if(scr==main_view.scr){
         lv_label_set_text(main_view.voltage, voltage_str());
-        lv_label_set_text(main_view.current, current_str(mvar.msr.mA));
+        lv_label_set_text(main_view.current, current_str_main());
         lv_label_set_text(main_view.power, power_str());
 
         if(mvar.store.lang==languageCN){

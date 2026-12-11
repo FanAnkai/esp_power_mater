@@ -3,6 +3,9 @@
 #define CurrentLSB 2    //电流分辨率，mA
 #define CurrentCal 1638 //校准寄存器值
 
+static avg_t avg_mv;
+static avg_t avg_ma10;
+
 void i2c_init(void)
 {
     i2c_config_t conf = {
@@ -70,7 +73,7 @@ int ina238_get_current(int *dir)
     if(data<=2 && data>=-2){
         data=0;
     }
-    data+=mvar.cal.zero;
+    data+=mvar.cal.zero[0];
     if(data<0){
         *dir=-1;
         data=0-data;
@@ -127,10 +130,10 @@ static inline int cal_volt_raw(int i)
     }
 }
 
-static inline int cal_curt_raw(int i)
+static inline int cal_curt_raw(const int *points, int i)
 {
     if(!mvar.cal.curt[i].raw){
-        return curt_cal_point[i];
+        return points[i];
     }else{
         return mvar.cal.curt[i].raw;
     }
@@ -165,9 +168,11 @@ int get_cal_volt(int mV)
 
 int get_cal_curt(int mA)
 {
+    int len=0;
+    const int *points=curt_cal_points(&len);
     int a=0,b=0;
-    for(int i=0;i<ASIZE(mvar.cal.curt);i++){
-        if(mA<cal_curt_raw(i)){
+    for(int i=0;i<len;i++){
+        if(mA<cal_curt_raw(points,i)){
             b=i;
             break;
         }
@@ -182,7 +187,7 @@ int get_cal_curt(int mA)
         }else if(!mvar.cal.curt[b].raw){
             return mA*mvar.cal.curt[a].val;
         }else{
-            float cal=(mvar.cal.curt[b].val-mvar.cal.curt[a].val)*(mA-cal_curt_raw(a))/(cal_curt_raw(b)-cal_curt_raw(a));
+            float cal=(mvar.cal.curt[b].val-mvar.cal.curt[a].val)*(mA-cal_curt_raw(points,a))/(cal_curt_raw(points,b)-cal_curt_raw(points,a));
             cal=mvar.cal.curt[a].val+cal;
             return mA*cal;
         }
@@ -191,13 +196,31 @@ int get_cal_curt(int mA)
 
 void ina238_run(void)
 {
+    int dir;
     int v=ina238_get_voltage();
-    int a=ina238_get_current(&mvar.msr.dir);
+    int a=ina238_get_current(&dir);
     mvar.msr.raw_mV=v;
     mvar.msr.raw_mA=a;
-    mvar.msr.mV=get_cal_volt(v);
-    mvar.msr.mA=get_cal_curt(a);
-    mvar.msr.mW=mvar.msr.mV*mvar.msr.mA/1000;
+    mvar.msr.raw_mA10=a*10;
+    mvar.msr.mV_inst=get_cal_volt(v);
+    mvar.msr.mA_inst=get_cal_curt(a);
+    int mA10_inst=mvar.msr.mA_inst*10;
+    mvar.msr.mV=avg_update(&avg_mv, mvar.msr.mV_inst, mvar.store.avg_num);
+    int mA10_avg=avg_update(&avg_ma10, mA10_inst*dir, mvar.store.avg_num);
+    if(mA10_avg<0){
+        mvar.msr.dir=-1;
+        mvar.msr.mA10=-mA10_avg;
+    }else{
+        mvar.msr.dir=1;
+        mvar.msr.mA10=mA10_avg;
+    }
+    mvar.msr.mA=mvar.msr.mA10/10;
+    int mA10_disp=(mvar.msr.dir<0) ? 0 : mvar.msr.mA10;
+    if(mvar.store.range<=2){
+        mvar.msr.mW=(int)((long long)mvar.msr.mV*mA10_disp/10000);
+    }else{
+        mvar.msr.mW=mvar.msr.mV*(mA10_disp/10)/1000;
+    }
     if(mvar.msr.mA>mvar.msr.max_mA){
         mvar.msr.max_mA=mvar.msr.mA;
     }

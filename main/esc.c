@@ -55,10 +55,10 @@ char *duty_str(void)
 
 static void update_pwm(int val)
 {
-    if(mvar.store.low_volt_off && mvar.msr.mV < mvar.store.low_volt_off){
+    if(mvar.store.low_volt_off && mvar.msr.mV_inst < mvar.store.low_volt_off){
         val=0;
     }
-    if(mvar.over_curt_off || (mvar.store.over_curt_off && mvar.msr.mA > mvar.store.over_curt_off)){
+    if(mvar.over_curt_off || (mvar.store.over_curt_off && mvar.msr.mA_inst > mvar.store.over_curt_off)){
         mvar.over_curt_off=1;
         val=0;
     }

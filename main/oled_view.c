@@ -4,16 +4,17 @@ char *power_str2(char *unit)
 {
     static char S[16]={0};
     char W[16]={0};
-    if(mvar.msr.mW>=100000){
-        snprintf(W,sizeof(W),"%.1f",(double)mvar.msr.mW/1000);
-        sprintf(unit,"%5s","W");
-    } else if(mvar.msr.mW>=1000){
-        snprintf(W,sizeof(W),"%.2f",(double)mvar.msr.mW/1000);
-        sprintf(unit,"%5s","W");
+    double w=(double)mvar.msr.mW/1000;
+    if(w<10){
+        snprintf(W,sizeof(W),"%.3f",w);
+    } else if(w<100){
+        snprintf(W,sizeof(W),"%.2f",w);
+    } else if(w<1000){
+        snprintf(W,sizeof(W),"%.1f",w);
     } else {
-        snprintf(W,sizeof(W),"%d",mvar.msr.mW);
-        sprintf(unit,"%5s","mW");
+        snprintf(W,sizeof(W),"%.0f",w);
     }
+    sprintf(unit,"%5s","W");
     snprintf(S,sizeof(S),"%5s",W);
     return S;
 }
@@ -93,7 +94,14 @@ void view_show_main2(void)
 {
     oled_clear();
     oled_show_string(0, 0, voltage_str(), FontSize_16x32);
-    oled_show_string(0, 32, current_str(mvar.msr.mA), FontSize_16x32);
+    char *cur=current_str_main();
+    if(strlen(cur)<=6){
+        oled_show_string(0, 32, cur, FontSize_16x32);
+    }else if(strlen(cur)<=8){
+        oled_show_string(0, 32, cur, FontSize_12x24);
+    }else{
+        oled_show_string(0, 32, cur, FontSize_8x16);
+    }
     oled_draw_dot_line(96, 0, 96, 63);
 
     oled_show_string(97, 1, time_str(), FontSize_6x8);
@@ -139,7 +147,12 @@ void view_show_main(void)
     oled_show_string(34, 25, ":", FontSize_8x16);
     oled_show_string(34, 45, ":", FontSize_8x16);
     oled_show_string(42, 40, power_str(), FontSize_12x24);
-    oled_show_string(42, 20, current_str(mvar.msr.mA), FontSize_12x24);
+    char *cur=current_str_main();
+    if(strlen(cur)<=7){
+        oled_show_string(42, 20, cur, FontSize_12x24);
+    }else{
+        oled_show_string(42, 20, cur, FontSize_8x16);
+    }
     oled_show_string(42, 0, voltage_str(), FontSize_12x24);
 }
 
@@ -173,6 +186,25 @@ const static struct {
     {70,14,1000}
 };
 
+static void curve_time_str(int ms, char *buf, int size)
+{
+    if(ms<1000){
+        snprintf(buf,size,"%dm",ms);
+    }else if(ms<60000){
+        if(ms%1000==0){
+            snprintf(buf,size,"%dS",ms/1000);
+        }else{
+            snprintf(buf,size,"%.1fS",(double)ms/1000);
+        }
+    }else{
+        if(ms%60000==0){
+            snprintf(buf,size,"%dM",ms/60000);
+        }else{
+            snprintf(buf,size,"%.1fM",(double)ms/60000);
+        }
+    }
+}
+
 void curt_curve_show(void)
 {
     hist_data_t *data=&mvar.hist;
@@ -195,30 +227,10 @@ void curt_curve_show(void)
     for(int i=21;i<124;i+=4){
         oled_draw_line(i, 52, i, 53);
     }
-    int div_t,all_t,all;
-    char *div_u,*all_u;
-    if(div<1000){
-        div_t=div;
-        div_u="m";
-    }else if(div<60000){
-        div_t=div/1000;
-        div_u="S";
-    } else {
-        div_t=div/60000;
-        div_u="M";
-    }
-    all=div*xDivNum;
-    if(all<1000){
-        all_t=all;
-        all_u="m";
-    }else if(all<60000){
-        all_t=all/1000;
-        all_u="S";
-    }else{
-        all_t=all/60000;
-        all_u="M";
-    }
-    int len=snprintf(S,sizeof(S),"%d%s/div T:%d%s",div_t,div_u,all_t,all_u);
+    char div_s[12]={0}, all_s[12]={0};
+    curve_time_str(div, div_s, sizeof(div_s));
+    curve_time_str(div*xDivNum, all_s, sizeof(all_s));
+    int len=snprintf(S,sizeof(S),"%s/div T:%s",div_s,all_s);
     oled_show_string(127-len*6, 56, S, FontSize_6x8);
     
     int rid=0;
@@ -289,9 +301,9 @@ void show_alert(void)
     char *type=NULL;
     static int alert=0;
 
-    if(mvar.msr.mV < mvar.store.low_volt){
+    if(mvar.msr.mV_inst < mvar.store.low_volt){
         type="low_volt";
-    }else if(mvar.msr.mA > mvar.store.over_curt){
+    }else if(mvar.msr.mA_inst > mvar.store.over_curt){
         type="over_curt";
     }else if(mvar.temp > mvar.store.over_temp){
         type="over_temp";
@@ -598,51 +610,98 @@ void key_fun_contrast_set(int event)
 }
 
 
+static const int range_std[]={32,64,128};
+static const int range_10m[]={2,4,8};
+
+static const int *range_list(int res, int *len)
+{
+    if(res==10){
+        *len=ASIZE(range_10m);
+        return range_10m;
+    }
+    *len=ASIZE(range_std);
+    return range_std;
+}
+
+static int range_index(const int *list, int len, int range)
+{
+    for(int i=0;i<len;i++){
+        if(list[i]==range){
+            return i;
+        }
+    }
+    return len-1;
+}
+
 void key_fun_range_set(int event)
 {
+    int len=0;
+    const int *list=range_list(mvar.store.res, &len);
+    int id=range_index(list, len, mvar.store.range);
+    
     switch(event){
         case keyLeftShort:
-            if(mvar.store.range>32){
-                mvar.store.range/=2;
+            if(id>0){
+                id--;
             }
             break;
         case keyRightShort:
-            if(mvar.store.range<128){
-                mvar.store.range*=2;
+            if(id<len-1){
+                id++;
             }
             break;
         case keySetShort:
         case keySetLong:
+            ina226_set_cal();
             mvar.view=view_show_menu;
             save();
-            ina226_set_cal();
-            break;
+            return;
         default:
-            break;
+            return;
     }
+    mvar.store.range=list[id];
 }
 
 void key_fun_res_set(int event)
 {
+    int old_res=mvar.store.res;
+    
     switch(event){
         case keyLeftShort:
-            if(mvar.store.res>1){
+            if(mvar.store.res==10){
+                mvar.store.res=2;
+            }else if(mvar.store.res>1){
                 mvar.store.res/=2;
             }
             break;
         case keyRightShort:
-            if(mvar.store.res<2){
-                mvar.store.res*=2;
+            if(mvar.store.res==2){
+                mvar.store.res=10;
+            }else if(mvar.store.res<2){
+                mvar.store.res=2;
             }
             break;
         case keySetShort:
         case keySetLong:
+            ina226_set_cal();
             mvar.view=view_show_menu;
             save();
-            ina226_set_cal();
-            break;
+            return;
         default:
-            break;
+            return;
+    }
+    
+    //切换电阻时按档位序号映射量程：32/64/128 ↔ 2/4/8
+    if(mvar.store.res!=old_res){
+        int old_len=0, new_len=0;
+        const int *old_list=range_list(old_res, &old_len);
+        const int *new_list=range_list(mvar.store.res, &new_len);
+        int id=range_index(old_list, old_len, mvar.store.range);
+        
+        if(id>new_len-1){
+            id=new_len-1;
+        }
+        mvar.store.range=new_list[id];
     }
 }
 
@@ -687,6 +746,16 @@ void over_temp_set(void)
 }
 #endif
 
+void avg_set(void)
+{
+    char S[32]={0};
+    
+    oled_clear();
+    oled_show_text(24, 8, "avg_num");
+    snprintf(S,sizeof(S),"[ %4d ]",mvar.store.avg_num);
+    oled_show_string(32, 26, S, FontSize_8x16);
+}
+
 void range_set(void)
 {
     char S[32]={0};
@@ -700,12 +769,14 @@ void range_set(void)
 void res_set(void)
 {
     char S[32]={0};
+    char num[8]={0};
     
     oled_clear();
     oled_show_text(32, 8, "res_set");
     snprintf(S,sizeof(S),"[ %dm  ]",mvar.store.res);
     oled_show_string(40, 26, S, FontSize_8x16);
-    oled_show_char_extend_8x16(72, 26, 0);
+    snprintf(num,sizeof(num),"%d",mvar.store.res);
+    oled_show_char_extend_8x16(40+(3+strlen(num))*8, 26, 0);
 }
 
 #ifdef CONFIG_ESC
@@ -760,7 +831,18 @@ void def_set(void)
     oled_clear();
     oled_show_text(8, 24, "def_ok");
     mvar.store=defaults;
+    mvar.cal=(calibration_t){0};
+    for(int i=0;i<ASIZE(mvar.cal.volt);i++){
+        mvar.cal.volt[i].val=1.0;
+    }
+    for(int i=0;i<CAL_POINT_NUM;i++){
+        mvar.cal.curt[i].val=1.0;
+    }
+#ifndef CONFIG_80V
+    ina226_set_cal();
+#endif
     save();
+    save_cal();
     vTaskDelay(500);
     mvar.view=view_show_menu;
 }
@@ -791,15 +873,23 @@ void volt_cal(void)
 void curt_cal(void)
 {
     char S[32]={0};
+    int cal_len=0;
+    const int *cal_points=curt_cal_points(&cal_len);
+    if(mvar.cal_point>=cal_len){
+        mvar.cal_point=cal_len-1;
+    }
+    if(mvar.cal_point<0){
+        mvar.cal_point=0;
+    }
     
     oled_clear();
     
     oled_show_text(20, 10, "cal_dot");
-    snprintf(S,sizeof(S),"<%dA>",curt_cal_point[mvar.cal_point]/1000);
+    snprintf(S,sizeof(S),"<%3dA>",cal_points[mvar.cal_point]/1000);
     oled_show_string(76, 10, S, FontSize_8x16);
     
     oled_show_text(20, 30, "curt");
-    oled_show_string(60, 30, current_str(mvar.msr.mA), FontSize_8x16);
+    oled_show_string(56, 30, current_cal_str(), FontSize_8x16);
 
     float cal=mvar.cal.curt[mvar.cal_point].val;
     if(cal>1.0){
@@ -813,13 +903,17 @@ void curt_cal(void)
 void zero_cal(void)
 {
     char S[32]={0};
+    int row=mvar.cal_idx;
+    if(row<0 || row>=CAL_ROW_NUM){
+        row=0;
+    }
     
     oled_clear();
 
     oled_show_text(32, 8, "zero_cal");
-    snprintf(S,sizeof(S),"<%d>",mvar.cal.zero);
+    snprintf(S,sizeof(S),"<%d>",mvar.cal.zero[row]);
     oled_show_string(48, 26, S, FontSize_8x16);
-    oled_show_string(48, 42, current_str(mvar.msr.raw_mA), FontSize_8x16);
+    oled_show_string(48, 42, current_raw_str_dec(), FontSize_8x16);
 }
 
 
@@ -840,6 +934,7 @@ static struct {
     {"low_volt_off",low_volt_off},
 #endif
     {"voice_set",voice_set},
+    {"avg_num",avg_set},
     {"contrast",contrast_set},
     {"curt_cal",curt_cal},
     {"volt_cal",volt_cal},
@@ -879,6 +974,14 @@ void key_fun_volt_cal(int event)
 
 void key_fun_curt_cal(int event)
 {
+    int cal_len=0;
+    const int *cal_points=curt_cal_points(&cal_len);
+    if(mvar.cal_point>=cal_len){
+        mvar.cal_point=cal_len-1;
+    }
+    if(mvar.cal_point<0){
+        mvar.cal_point=0;
+    }
     switch(event){
         case keyLeftShort:
             if(mvar.cal_point>0){
@@ -886,12 +989,12 @@ void key_fun_curt_cal(int event)
             }
             break;
         case keyRightShort:
-            if(mvar.cal_point<ASIZE(mvar.cal.curt)-1){
+            if(mvar.cal_point<cal_len-1){
                 mvar.cal_point++;
             }
             break;
         case keySetShort:
-            float cal=(float)curt_cal_point[mvar.cal_point]/(float)mvar.msr.raw_mA;
+            float cal=(float)cal_points[mvar.cal_point]/(float)mvar.msr.raw_mA;
             if(cal>0.6 && cal<1.4){
                 mvar.cal.curt[mvar.cal_point].raw=mvar.msr.raw_mA;
                 mvar.cal.curt[mvar.cal_point].val=cal;
@@ -908,15 +1011,19 @@ void key_fun_curt_cal(int event)
 
 void key_fun_zero_cal(int event)
 {
+    int row=mvar.cal_idx;
+    if(row<0 || row>=CAL_ROW_NUM){
+        row=0;
+    }
     switch(event){
         case keyLeftShort:
-            if(mvar.cal.zero>-50){
-                mvar.cal.zero--;
+            if(mvar.cal.zero[row]>-50){
+                mvar.cal.zero[row]--;
             }
             break;
         case keyRightShort:
-            if(mvar.cal.zero<50){
-                mvar.cal.zero++;
+            if(mvar.cal.zero[row]<50){
+                mvar.cal.zero[row]++;
             }
             break;
         case keySetShort:
@@ -975,6 +1082,13 @@ void key_fun_menu(int event)
                 if(mvar.menuIdx<mvar.menuStart){
                     mvar.menuStart=mvar.menuIdx;
                 }
+            }else{
+                mvar.menuIdx=ASIZE(menus)-1;
+                if(ASIZE(menus)>4){
+                    mvar.menuStart=ASIZE(menus)-4;
+                }else{
+                    mvar.menuStart=0;
+                }
             }
             break;
         case keyRightShort:
@@ -985,6 +1099,9 @@ void key_fun_menu(int event)
                     mvar.menuStart=mvar.menuIdx-3;
                     //Printf("mvar.menuStart:%d\n",mvar.menuStart);
                 }
+            }else{
+                mvar.menuIdx=0;
+                mvar.menuStart=0;
             }
             break;
         case keySetShort:
@@ -1035,6 +1152,36 @@ void key_fun_main(int event)
 
 
 
+void key_fun_avg_set(int event)
+{
+    switch(event){
+        case keyLeftShort:
+        case keyLeftLong:
+            avg_step(-1);
+            if(event==keyLeftLong){
+                mvar.avg_run_dir=-1;
+                mvar.avg_run_tm=jiffies;
+            }
+            break;
+        case keyRightShort:
+        case keyRightLong:
+            avg_step(1);
+            if(event==keyRightLong){
+                mvar.avg_run_dir=1;
+                mvar.avg_run_tm=jiffies;
+            }
+            break;
+        case keySetShort:
+        case keySetLong:
+            mvar.avg_run_dir=0;
+            save();
+            mvar.view=view_show_menu;
+            break;
+        default:
+            break;
+    }
+}
+
 void oled_view_key_handler(int event)
 {
     if(mvar.view==view_show_main || mvar.view==view_show_main2){
@@ -1063,6 +1210,8 @@ void oled_view_key_handler(int event)
 #endif
     else if(mvar.view==voice_set){
         return key_fun_voice_set(event);
+    }else if(mvar.view==avg_set){
+        return key_fun_avg_set(event);
     }else if(mvar.view==contrast_set){
         return key_fun_contrast_set(event);
     }else if(mvar.view==range_set){

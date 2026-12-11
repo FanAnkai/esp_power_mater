@@ -63,7 +63,7 @@
 #define HDATA_SIZE 30
 #define HDATA_DROP 3
 #endif
-#define HDATA_LV 6
+#define HDATA_LV 9
 #ifndef ASIZE
 #define ASIZE(a) (sizeof(a)/sizeof(a[0]))
 #endif
@@ -79,8 +79,12 @@ typedef void(*menu_fun)(void);
 typedef struct {
     int raw_mV;
     int raw_mA;
+    int raw_mA10;   //原始电流，0.1mA
     int mV;
     int mA;
+    int mA10;       //校准后电流，0.1mA
+    int mV_inst;    //瞬时值，用于报警
+    int mA_inst;    //瞬时值，用于报警
     int mW;
     int max_mA;
     int max_mW;
@@ -92,8 +96,9 @@ typedef struct {
     int list[HDATA_SIZE];
     int len;
     int div;    //ms
-    int num;
-    int comp;
+    int sum;
+    int cnt;
+    int acc;
 }hist_level_t;
 
 typedef struct {
@@ -111,6 +116,7 @@ typedef struct {
     int rotate;
     int contrast;
     int lang;
+    int avg_num;    //滑动平均个数
 #ifdef CONFIG_LCD
     int low_volt_off;
     int over_curt_off;
@@ -120,6 +126,20 @@ typedef struct {
 #endif
 } store_t;
 
+#define CAL_ROW_NUM 9
+#define CAL_POINT_NUM 8
+#define AVG_MAX 200
+
+typedef struct {
+    int buf[AVG_MAX];
+    int idx;
+    int cnt;
+    long long sum;
+    int num;
+    int med[3];
+    int med_cnt;
+} avg_t;
+
 typedef struct {
     struct {
         int raw;
@@ -128,8 +148,8 @@ typedef struct {
     struct {
         int raw;
         float val;
-    } curt[6];  //1A 2A 5A 10A 20A 50A
-    int zero;
+    } curt[CAL_POINT_NUM];  //1~8A，各量程共用
+    int zero[CAL_ROW_NUM];
     int adc_min;
     int adc_max;
     char reserved[32];
@@ -139,6 +159,8 @@ typedef struct {
     float temp;
     int menuStart;
     int menuIdx;
+    int avg_run_dir;
+    unsigned long avg_run_tm;
     int main_idx;
     int seting;
     int set_idx;
@@ -176,7 +198,7 @@ typedef struct {
 extern meter_var_t mvar;
 extern store_t defaults;
 extern const int volt_cal_point[];
-extern const int curt_cal_point[];
+const int *curt_cal_points(int *len);
 extern const int hz_list[];
 extern const int hz_list_len;
 
@@ -189,6 +211,14 @@ void hist_data_update(int lv, int mA);
 char *time_str(void);
 char *voltage_str(void);
 char *current_str(int mA);
+char *current_str_dec(void);
+char *current_raw_str_dec(void);
+char *current_cal_str(void);
+char *current_str_main(void);
+void avg_reset(avg_t *a);
+int avg_update(avg_t *a, int v, int num);
+void avg_step(int dir);
+void avg_run_check(void);
 char *power_str(void);
 char *elec_str(void);
 int hz_list_id(int hz);
