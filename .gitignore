@@ -1,0 +1,25 @@
+# ESP-IDF 构建产物
+build/
+build_*/
+sdkconfig
+sdkconfig.old
+
+# 组件依赖
+managed_components/
+dependencies.lock
+
+# 编译中间文件
+*.o
+*.d
+*.a
+*.elf
+*.bin
+*.map
+compile_commands.json
+.cache/
+
+# 工具与系统文件
+.vscode/
+__pycache__/
+*.swp
+.DS_Store
